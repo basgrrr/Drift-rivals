@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#101820">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Drift Run</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;touch-action:manipulation}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101820;font-family:system-ui,-apple-system,Arial,sans-serif;color:#fff}
+canvas{display:block;width:100vw;height:100dvh;background:#18251e}
+#hud{position:fixed;top:max(12px,env(safe-area-inset-top));left:14px;right:14px;display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none;text-shadow:0 2px 6px #000}
+.panel{background:#071018b8;border:1px solid #ffffff24;border-radius:14px;padding:8px 12px;backdrop-filter:blur(8px)}
+.big{font-size:22px;font-weight:900;letter-spacing:.5px}.small{font-size:11px;color:#b9c9d4;text-transform:uppercase;letter-spacing:1px}
+#controls{position:fixed;left:0;right:0;bottom:max(18px,env(safe-area-inset-bottom));display:flex;justify-content:space-between;padding:0 22px;align-items:end}
+.pad{width:clamp(84px,22vw,116px);height:clamp(84px,22vw,116px);border-radius:50%;border:2px solid #ffffff70;background:#071018a8;color:white;font-size:34px;font-weight:800;box-shadow:0 8px 25px #0008;display:grid;place-items:center;user-select:none;-webkit-user-select:none}
+.pad.active{background:#ff6b24d9;transform:scale(.96);border-color:#fff}
+#center{position:fixed;inset:0;display:grid;place-items:center;background:#07101899;padding:24px}
+#card{width:min(440px,100%);background:#101b25f2;border:1px solid #ffffff25;border-radius:22px;padding:24px;text-align:center;box-shadow:0 20px 70px #0009}
+h1{font-size:34px;margin:0 0 6px;letter-spacing:1px}p{color:#c3d0d9;line-height:1.45}
+button.start{border:0;border-radius:14px;background:#ff6b24;color:#fff;font-size:18px;font-weight:900;padding:14px 28px;margin-top:8px}
+#hint{position:fixed;bottom:calc(max(18px,env(safe-area-inset-bottom)) + 126px);left:0;right:0;text-align:center;color:#ffffffb8;font-size:12px;pointer-events:none;text-shadow:0 2px 5px #000}
+#pause{position:fixed;right:14px;top:82px;border:1px solid #ffffff55;background:#071018b8;color:#fff;border-radius:12px;padding:8px 12px;font-weight:700}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+ <div class="panel"><div class="small">DRIFT SCORE</div><div class="big" id="score">0</div></div>
+ <div class="panel" style="text-align:right"><div class="small">BEST</div><div class="big" id="best">0</div></div>
+</div>
+<button id="pause" class="hidden">Ⅱ</button>
+<div id="hint" class="hidden">Houd ◀ of ▶ ingedrukt om te sturen • drift voor punten</div>
+<div id="controls" class="hidden">
+ <div class="pad" id="left">◀</div><div class="pad" id="right">▶</div>
+</div>
+<div id="center">
+ <div id="card">
+  <div style="font-size:13px;letter-spacing:3px;color:#ff9b67;font-weight:900">ARCADE DRIFT</div>
+  <h1>DRIFT RUN</h1>
+  <p>Race automatisch vooruit. Houd links of rechts ingedrukt om door de bochten te glijden. Hoe langer je netjes drift, hoe hoger je score.</p>
+  <p><b>Besturing:</b> alleen links en rechts — net als Shift to Drift.</p>
+  <button class="start" id="start">START RACE</button>
+ </div>
+</div>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const scoreEl=document.getElementById('score'),bestEl=document.getElementById('best');
+const center=document.getElementById('center'),controls=document.getElementById('controls'),hint=document.getElementById('hint'),pauseBtn=document.getElementById('pause');
+let W=0,H=0,dpr=1,playing=false,paused=false,steer=0,score=0,best=Number(localStorage.getItem('driftrun_best')||0);
+bestEl.textContent=best;
+let car={x:0,y:0,angle:0,slide:0};
+let roadOffset=0,curve=0,curveVel=0,driftChain=0,particles=[],last=0,runTime=0;
+function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=W*dpr;canvas.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);car.y=H*.72;if(!car.x)car.x=W/2}
+addEventListener('resize',resize);resize();
+function down(el,val){const on=e=>{e.preventDefault();steer=val;el.classList.add('active')};const off=e=>{e.preventDefault();if(steer===val)steer=0;el.classList.remove('active')};el.addEventListener('pointerdown',on);['pointerup','pointercancel','pointerleave'].forEach(ev=>el.addEventListener(ev,off))}
+down(document.getElementById('left'),-1);down(document.getElementById('right'),1);
+addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key.toLowerCase()==='a')steer=-1;if(e.key==='ArrowRight'||e.key.toLowerCase()==='d')steer=1;if(e.key==='Escape')togglePause()});
+addEventListener('keyup',e=>{if(['ArrowLeft','a','A','ArrowRight','d','D'].includes(e.key))steer=0});
+function start(){score=0;runTime=0;driftChain=0;particles=[];car.x=W/2;car.angle=0;car.slide=0;roadOffset=0;playing=true;paused=false;center.classList.add('hidden');controls.classList.remove('hidden');hint.classList.remove('hidden');pauseBtn.classList.remove('hidden');pauseBtn.textContent='Ⅱ';last=performance.now();requestAnimationFrame(loop)}
+document.getElementById('start').onclick=start;
+function togglePause(){if(!playing)return;paused=!paused;pauseBtn.textContent=paused?'▶':'Ⅱ';if(!paused){last=performance.now();requestAnimationFrame(loop)}}
+pauseBtn.onclick=togglePause;
+function roadAt(y){let t=(y+roadOffset*.6)/H;return W/2+Math.sin(t*5.2+roadOffset*.006)*W*.19+Math.sin(t*10+roadOffset*.003)*W*.055}
+function drawRoad(){
+ ctx.fillStyle='#203c2a';ctx.fillRect(0,0,W,H);
+ // subtle grass stripes
+ for(let y=(roadOffset%90)-90;y<H;y+=90){ctx.fillStyle='#294a32';ctx.fillRect(0,y,W,42)}
+ const top=-20,bottom=H+30;
+ ctx.beginPath();for(let y=top;y<=bottom;y+=8){let x=roadAt(y)-W*.22; if(y===top)ctx.moveTo(x,y);else ctx.lineTo(x,y)}
+ for(let y=bottom;y>=top;y-=8)ctx.lineTo(roadAt(y)+W*.22,y);
+ ctx.closePath();ctx.fillStyle='#343a40';ctx.fill();
+ // shoulders and edge lines
+ for(let side of [-1,1]){ctx.beginPath();for(let y=top;y<=bottom;y+=8){let x=roadAt(y)+side*W*.22;if(y===top)ctx.moveTo(x,y);else ctx.lineTo(x,y)}ctx.strokeStyle='#e8e8df';ctx.lineWidth=5;ctx.stroke()}
+ // dashed center markers
+ ctx.strokeStyle='#e7e3c9';ctx.lineWidth=3;ctx.setLineDash([25,24]);ctx.lineDashOffset=-roadOffset%49;ctx.beginPath();for(let y=top;y<=bottom;y+=8){let x=roadAt(y);if(y===top)ctx.moveTo(x,y);else ctx.lineTo(x,y)}ctx.stroke();ctx.setLineDash([]);
+}
+function drawCar(){
+ ctx.save();ctx.translate(car.x,car.y);ctx.rotate(car.angle);
+ // shadow
+ ctx.fillStyle='#0008';ctx.beginPath();ctx.ellipse(3,8,19,34,0,0,Math.PI*2);ctx.fill();
+ // wheels
+ ctx.fillStyle='#090b0e';ctx.fillRect(-18,-22,7,17);ctx.fillRect(11,-22,7,17);ctx.fillRect(-18,10,7,17);ctx.fillRect(11,10,7,17);
+ // body
+ let g=ctx.createLinearGradient(-18,0,18,0);g.addColorStop(0,'#a91e18');g.addColorStop(.5,'#ff553b');g.addColorStop(1,'#b8221a');
+ ctx.fillStyle=g;ctx.beginPath();ctx.moveTo(-14,28);ctx.lineTo(-17,-13);ctx.quadraticCurveTo(-15,-29,0,-31);ctx.quadraticCurveTo(15,-29,17,-13);ctx.lineTo(14,28);ctx.quadraticCurveTo(0,34,-14,28);ctx.fill();
+ ctx.fillStyle='#172b38';ctx.beginPath();ctx.moveTo(-12,-9);ctx.quadraticCurveTo(0,-22,12,-9);ctx.lineTo(10,5);ctx.lineTo(-10,5);ctx.closePath();ctx.fill();
+ ctx.fillStyle='#ffe9a8';ctx.fillRect(-12,23,7,3);ctx.fillRect(5,23,7,3);
+ ctx.fillStyle='#fff';ctx.fillRect(-12,-25,6,3);ctx.fillRect(6,-25,6,3);
+ ctx.restore();
+}
+function loop(now){if(!playing||paused)return;let dt=Math.min((now-last)/1000,.033);last=now;runTime+=dt;roadOffset+=240*dt;
+ let target=steer*.48;car.angle+=(target-car.angle)*Math.min(1,dt*4.5);
+ let centerX=roadAt(car.y);let drift=Math.abs(steer)>0&&Math.abs(car.angle)>.12;
+ car.slide+=(steer*1.9-car.slide)*dt*2.6;
+ car.x+=car.slide*dt*105;
+ // car recenters gently when not steering
+ if(!steer)car.x+=(centerX-car.x)*dt*.42;
+ car.x=Math.max(W*.12,Math.min(W*.88,car.x));
+ if(drift){driftChain+=dt;score+=Math.round((8+Math.min(driftChain*5,35))*dt*10);if(Math.random()<.7)particles.push({x:car.x+(Math.random()-.5)*18,y:car.y+22,life:.45})}else driftChain=Math.max(0,driftChain-dt*1.5);
+ // track edge penalty / reset
+ if(Math.abs(car.x-centerX)>W*.205){score=Math.max(0,score-2);car.slide*=.95}
+ particles=particles.filter(p=>p.life>0);particles.forEach(p=>{p.life-=dt;p.y+=65*dt});
+ scoreEl.textContent=score.toLocaleString('nl-NL');
+ if(score>best){best=score;bestEl.textContent=best.toLocaleString('nl-NL');localStorage.setItem('driftrun_best',best)}
+ drawRoad();
+ particles.forEach(p=>{ctx.globalAlpha=Math.max(0,p.life/.45)*.5;ctx.fillStyle='#d9e1e2';ctx.beginPath();ctx.arc(p.x,p.y,5,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1});
+ drawCar();
+ // tiny status strip
+ ctx.fillStyle='#fff9';ctx.font='12px system-ui';ctx.textAlign='center';ctx.fillText(drift?'DRIFT!':'KEEP SLIDING',W/2,H-155);
+ requestAnimationFrame(loop)}
+// background preview
+function preview(){if(playing)return;roadOffset+=.7;drawRoad();car.x=W/2+Math.sin(roadOffset*.012)*W*.07;car.y=H*.72;car.angle=Math.sin(roadOffset*.01)*.12;drawCar();requestAnimationFrame(preview)}
+preview();
+})();
+</script>
+</body>
+</html>
